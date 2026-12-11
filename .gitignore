@@ -1,0 +1,24 @@
+# Generated files
+pdfs/*
+exports/*
+
+# Keep folders
+!pdfs/.gitkeep
+!exports/.gitkeep
+
+# Environment
+.env
+
+# Python
+__pycache__/
+*.pyc
+cat >> .gitignore <<'EOF'
+
+# Local environment
+.venv/
+.DS_Store
+
+# Local database
+database/*
+!database/.gitkeep
+EOF

@@ -1,0 +1,7 @@
+streamlit
+pandas
+reportlab
+plotly
+cloudinary
+twilio
+python-dotenv
