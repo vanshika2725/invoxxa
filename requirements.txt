@@ -5,3 +5,5 @@ plotly
 cloudinary
 twilio
 python-dotenv
+openpyxl
+
