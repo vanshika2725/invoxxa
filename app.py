@@ -1,109 +1,96 @@
-from email import message
-from fileinput import filename
-import time
-import streamlit as st
-import pandas as pd
+
 import os
 import io
+import re
+import html
 import urllib.parse
-from reportlab.pdfgen import canvas
-from datetime import datetime
+from datetime import date, datetime
+
+import streamlit as st
+import pandas as pd
 import plotly.express as px
-from reportlab.lib import colors
-from reportlab.platypus import Table
-from reportlab.platypus import TableStyle
 import cloudinary
 import cloudinary.uploader
 from twilio.rest import Client
-from dotenv import load_dotenv
-import os
 
-# -------------------------
-# Page setup and visual theme
-# -------------------------
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.platypus import (
+    SimpleDocTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+    Image,
+    HRFlowable,
+)
+
+# =========================================================
+# PAGE CONFIGURATION
+# =========================================================
+
 st.set_page_config(
-    page_title="Invoxa | Invoice Management",
+    page_title="Invoxa | Smart Invoicing",
     page_icon="🧾",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-st.markdown("""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap');
-:root { --ink:#17233c; --muted:#718096; --blue:#4263eb; --line:#e8edf5; --canvas:#f5f7fb; }
-html, body, [class*="css"] { font-family:'DM Sans',sans-serif; }
-.stApp { background:var(--canvas); color:var(--ink); }
-[data-testid="stHeader"] { background:rgba(245,247,251,.88); }
-.block-container { max-width:1440px; padding-top:2rem; padding-bottom:3rem; }
-section[data-testid="stSidebar"] { background:#111c33; border-right:1px solid #26344f; }
-section[data-testid="stSidebar"] * { color:#edf2ff !important; }
-section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p { color:#b9c5dc !important; }
-section[data-testid="stSidebar"] [data-testid="stRadio"] label { padding:10px 12px; border-radius:10px; }
-section[data-testid="stSidebar"] [data-testid="stRadio"] label:hover { background:#263653; }
-section[data-testid="stSidebar"] hr { border-color:#2a3852; }
-h1 { font-weight:800 !important; letter-spacing:-.8px; color:#17233c !important; }
-h2, h3 { color:#17233c !important; font-weight:700 !important; letter-spacing:-.3px; }
-p, label { color:#526078; }
-[data-testid="stMetric"] { background:#fff; border:1px solid var(--line); padding:18px 20px; border-radius:16px; box-shadow:0 4px 16px rgba(27,45,82,.04); }
-[data-testid="stMetricLabel"] p { color:#718096 !important; font-size:.83rem; font-weight:600; }
-[data-testid="stMetricValue"] { color:#17233c; font-weight:800; }
-[data-testid="stVerticalBlockBorderWrapper"] { background:#fff; border:1px solid var(--line); border-radius:16px; box-shadow:0 4px 18px rgba(27,45,82,.035); }
-/* Primary actions and download buttons */
-.stButton > button, .stDownloadButton > button, .stLinkButton > a {
-    border: 1px solid rgba(255,255,255,.16) !important;
-    border-radius: 13px !important;
-    background: linear-gradient(135deg, #4263eb 0%, #6548d8 100%) !important;
-    color: #ffffff !important;
-    font-weight: 700 !important;
-    letter-spacing: .15px;
-    padding: .72rem 1.15rem !important;
-    box-shadow: 0 6px 16px rgba(66,99,235,.22);
-    transition: transform .18s ease, box-shadow .18s ease, background .18s ease;
-}
-/* Streamlit wraps button labels in inner elements; force every part to white. */
-.stButton > button *, .stDownloadButton > button *, .stLinkButton > a * {
-    color: #ffffff !important;
-    fill: #ffffff !important;
-    opacity: 1 !important;
-}
-.stButton > button:hover, .stDownloadButton > button:hover, .stLinkButton > a:hover {
-    background: linear-gradient(135deg, #3454d1 0%, #5638c4 100%) !important;
-    color: #ffffff !important;
-    transform: translateY(-2px);
-    box-shadow: 0 9px 22px rgba(66,99,235,.30);
-}
-.stButton > button:active, .stDownloadButton > button:active, .stLinkButton > a:active {
-    transform: translateY(0);
-    box-shadow: 0 3px 9px rgba(66,99,235,.22);
-}
-.stButton > button:focus-visible, .stDownloadButton > button:focus-visible, .stLinkButton > a:focus-visible {
-    outline: 3px solid rgba(66,99,235,.28) !important;
-    outline-offset: 2px;
-}
-.stTextInput input, .stTextArea textarea, .stNumberInput input, [data-baseweb="select"] > div { border-radius:10px; border-color:#dce3ef; background:#fff; }
-[data-testid="stDataFrame"], [data-testid="stTable"] { border:1px solid var(--line); border-radius:12px; overflow:hidden; }
-[data-testid="stPlotlyChart"] { background:#fff; border:1px solid var(--line); border-radius:16px; padding:12px; }
-[data-testid="stFileUploader"] { background:#f9faff; border:1px dashed #b8c6e8; border-radius:12px; padding:8px; }
-hr { border-color:var(--line); }
-.ledger-brand { padding:8px 4px 22px; }
-.ledger-brand-mark { display:inline-flex; width:42px; height:42px; border-radius:13px; background:#4263eb; align-items:center; justify-content:center; font-size:22px; margin-bottom:10px; }
-.ledger-brand-name { color:#fff; font-size:21px; font-weight:800; letter-spacing:-.5px; }
-.ledger-brand-sub { color:#b9c5dc; font-size:11px; font-weight:500; letter-spacing:.35px; line-height:1.55; text-transform:none; margin-top:6px; }
-.page-kicker { color:#4263eb; font-size:12px; font-weight:800; letter-spacing:1.7px; text-transform:uppercase; margin-bottom:5px; }
-.page-subtitle { color:#718096; margin-top:-8px; margin-bottom:24px; }
-div[data-testid="stAlert"] { border-radius:12px; }
-</style>
-""", unsafe_allow_html=True)
+# =========================================================
+# CONSTANTS AND DATABASE
+# =========================================================
 
-load_dotenv()
+DATABASE_DIR = "database"
+PDF_DIR = "pdfs"
+CSV_FILE = os.path.join(DATABASE_DIR, "invoices.csv")
 
-# Optional integrations: the core invoice app works even when API credentials
-# are not configured. Keep credentials in a local .env file (never commit it).
-CLOUDINARY_CLOUD_NAME = os.getenv("CLOUDINARY_CLOUD_NAME", "").strip()
-CLOUDINARY_API_KEY = os.getenv("CLOUDINARY_API_KEY", "").strip()
-CLOUDINARY_API_SECRET = os.getenv("CLOUDINARY_API_SECRET", "").strip()
-CLOUDINARY_READY = all((CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET))
+os.makedirs(DATABASE_DIR, exist_ok=True)
+os.makedirs(PDF_DIR, exist_ok=True)
+
+COLUMNS = [
+    "Invoice No",
+    "Client Name",
+    "Client Email",
+    "Client Phone",
+    "Date",
+    "Due Date",
+    "Subtotal",
+    "Tax",
+    "Discount",
+    "Grand Total",
+    "Amount Paid",
+    "Remaining",
+    "Status",
+    "PDF URL",
+]
+
+# =========================================================
+# SECRETS
+# =========================================================
+
+def get_secret(key, default=""):
+    try:
+        value = st.secrets.get(key, None)
+    except Exception:
+        value = None
+
+    if value is None:
+        value = os.getenv(key, default)
+
+    return str(value or default).strip()
+
+
+CLOUDINARY_CLOUD_NAME = get_secret("CLOUDINARY_CLOUD_NAME")
+CLOUDINARY_API_KEY = get_secret("CLOUDINARY_API_KEY")
+CLOUDINARY_API_SECRET = get_secret("CLOUDINARY_API_SECRET")
+
+CLOUDINARY_READY = all([
+    CLOUDINARY_CLOUD_NAME,
+    CLOUDINARY_API_KEY,
+    CLOUDINARY_API_SECRET,
+])
 
 if CLOUDINARY_READY:
     cloudinary.config(
@@ -113,374 +100,102 @@ if CLOUDINARY_READY:
         secure=True,
     )
 
-TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
-TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
-TWILIO_WHATSAPP_NUMBER = os.getenv("TWILIO_WHATSAPP_NUMBER", "").strip()
-TWILIO_READY = bool(TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_WHATSAPP_NUMBER)
-twilio_client = Client(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN) if TWILIO_READY else None
+TWILIO_ACCOUNT_SID = get_secret("TWILIO_ACCOUNT_SID")
+TWILIO_AUTH_TOKEN = get_secret("TWILIO_AUTH_TOKEN")
+TWILIO_WHATSAPP_NUMBER = get_secret("TWILIO_WHATSAPP_NUMBER")
 
+TWILIO_READY = all([
+    TWILIO_ACCOUNT_SID,
+    TWILIO_AUTH_TOKEN,
+    TWILIO_WHATSAPP_NUMBER,
+])
 
+twilio_client = None
 
-# Keep navigation in Session State so it survives every widget-triggered rerun.
-if "page_nav" not in st.session_state:
-    st.session_state["page_nav"] = "Dashboard"
-
-def navigate_to(page_name):
-    st.session_state["page_nav"] = page_name
-
-with st.sidebar:
-    st.markdown("""
-    <div class="ledger-brand">
-      <div class="ledger-brand-mark">▤</div>
-      <div class="ledger-brand-name">Invoxa</div>
-      <div class="ledger-brand-sub">Smarter Invoicing.<br>Simpler Business.</div>
-    </div>
-    """, unsafe_allow_html=True)
-    st.markdown("<div style='color:#8fa0bd;font-size:11px;font-weight:700;letter-spacing:1.4px;margin:8px 0;'>WORKSPACE</div>", unsafe_allow_html=True)
-    page = st.radio(
-        "Navigation",
-        ["Dashboard", "Create Invoice", "Invoice History"],
-        key="page_nav",
-        label_visibility="collapsed",
-    )
-    st.markdown("<hr>", unsafe_allow_html=True)
-    st.markdown("<div style='color:#9eacc5;font-size:12px;line-height:1.7;'>Manage billing, track payments and keep your business moving.</div>", unsafe_allow_html=True)
-
-os.makedirs("database", exist_ok=True)
-os.makedirs("pdfs", exist_ok=True)
-
-
-def create_pdf(
-    invoice_no,
-    client_name,
-    invoice_date,
-    products,
-    grand_total,
-    company_name,
-    company_address,
-    company_phone,
-    company_email,
-    company_gst,    
-    logo,
-    template,
-):
-    
-    filename = f"pdfs/{invoice_no}.pdf"
-
-    c = canvas.Canvas(filename)
-
-    if template == "Classic":
-
-        c.setFillColor(colors.black)
-
-        c.setFont(
-        "Helvetica-Bold",
-        24
+if TWILIO_READY:
+    try:
+        twilio_client = Client(
+            TWILIO_ACCOUNT_SID,
+            TWILIO_AUTH_TOKEN,
         )
+    except Exception:
+        twilio_client = None
 
-    elif template == "Corporate":
 
-        c.setFillColor(colors.darkblue)
+# =========================================================
+# DATABASE FUNCTIONS
+# =========================================================
 
-        c.setFont(
-        "Helvetica-Bold",
-        26
-        )
+def load_database():
+    if not os.path.exists(CSV_FILE):
+        df = pd.DataFrame(columns=COLUMNS)
+        df.to_csv(CSV_FILE, index=False)
+        return df
 
-    elif template == "Modern":
+    try:
+        df = pd.read_csv(CSV_FILE)
+    except pd.errors.EmptyDataError:
+        df = pd.DataFrame(columns=COLUMNS)
 
-        c.setFillColor(colors.teal)
+    for column in COLUMNS:
+        if column not in df.columns:
+            if column in [
+                "Subtotal", "Tax", "Discount",
+                "Grand Total", "Amount Paid", "Remaining"
+            ]:
+                df[column] = 0.0
+            else:
+                df[column] = ""
 
-        c.setFont(
-        "Helvetica-Bold",
-        26
-    )
+    df = df[COLUMNS]
 
-    elif template == "Minimal":
-
-        c.setFillColor(colors.grey)
-
-        c.setFont(
-        "Helvetica",
-        22
-    )
-
-    c.drawCentredString(
-    300,
-    780,
-    "INVOICE"
-)
-    c.setFont(
-    "Helvetica-Bold",
-    16
-)
-
-    c.drawString(
-    50,
-    740,
-    company_name
-)
-
-    c.setFont(
-    "Helvetica",
-    10
-)
-
-    c.drawString(
-    50,
-    720,
-    company_address
-)
-
-    c.drawString(
-    50,
-    700,
-    f"Phone : {company_phone}"
-)
-
-    c.drawString(
-    50,
-    680,
-    f"Email : {company_email}"
-)
-
-    c.drawString(
-    50,
-    660,
-    f"GST No : {company_gst}"
-)
-    c.line(
-    30,
-    620,
-    570,
-    620
-)
-    if template == "Classic":
-
-     c.setStrokeColor(colors.black)
-     c.setLineWidth(2)
-    elif template == "Corporate":
-
-     c.setStrokeColor(colors.darkblue)
-     c.setLineWidth(3)
-    elif template == "Modern":
-
-       c.setStrokeColor(colors.teal)
-       c.setLineWidth(4)
-    else:
-
-     c.setStrokeColor(colors.grey)
-     c.setLineWidth(1)
-    c.line(
-    50,
-    760,
-    550,
-    760
-)
-
-    c.setFont(
-        "Helvetica",
-        12
-    )
-
-    c.drawString(
-        50,
-        630,
-        f"Invoice: {invoice_no}"
-    )
-
-    c.drawString(
-        50,
-        610,
-        f"Client: {client_name}"
-    )
-
-    c.drawString(
-        50,
-        590,
-        f"Date: {invoice_date}"
-    )       
-    # =====================
-    # PRODUCT TABLE
-    # =====================
-
-    table_data = [
-    [
-        "Product",
-        "Qty",
-        "Price",
-        "Total"
-    ]
+    numeric_columns = [
+        "Subtotal", "Tax", "Discount",
+        "Grand Total", "Amount Paid", "Remaining"
     ]
 
-    for item in products:
+    for column in numeric_columns:
+        df[column] = pd.to_numeric(
+            df[column], errors="coerce"
+        ).fillna(0)
 
-        row_total = (
-        item["qty"]
-        *
-        item["price"]
-     )
-
-        table_data.append([
-
-        item["name"],
-
-        str(
-            item["qty"]
-        ),
-
-        f"Rs {item['price']}",
-
-        f"Rs {row_total}"
-
-    ])
+    return df
 
 
-    table = Table(
+def save_database(df):
+    df.to_csv(CSV_FILE, index=False)
 
-    table_data,
 
-    colWidths=[
-        180,
-        80,
-        100,
-        120
-    ]
+def update_overdue_status(df):
+    if df.empty:
+        return df
 
+    df["Due Date"] = pd.to_datetime(
+        df["Due Date"], errors="coerce"
     )
 
-    
+    today = pd.Timestamp.today().normalize()
 
-    
-
-    if template == "Classic":
-        header_color = colors.lightgrey
-
-    elif template == "Corporate":
-        header_color = colors.darkblue
-
-    elif template == "Modern":
-        header_color = colors.teal
-
-    else:
-        header_color = colors.darkgrey
-    table.setStyle(
-
-    TableStyle([
-
-        (
-            "BACKGROUND",
-            (0,0),
-            (-1,0),
-            header_color
-        ),
-
-        (
-            "TEXTCOLOR",
-            (0,0),
-            (-1,0),
-            colors.white
-        ),
-
-        (
-            "GRID",
-            (0,0),
-            (-1,-1),
-            1,
-            colors.black
-        ),
-
-        (
-            "ALIGN",
-            (0,0),
-            (-1,-1),
-            "CENTER"
-        ),
-
-        (
-            "FONTNAME",
-            (0,0),
-            (-1,0),
-            "Helvetica-Bold"
-        )
-
-    ])
-
-)
-
-
-    table.wrapOn(
-    c,
-    100,
-    100
+    overdue = (
+        df["Due Date"].notna()
+        & (df["Due Date"] < today)
+        & (df["Remaining"] > 0)
     )
 
-    table.drawOn(
-    c,
-    60,
-    400
-    )   
+    df.loc[overdue, "Status"] = "Overdue"
 
-    c.setFont(
-    "Helvetica-Bold",
-    14)
-    c.drawRightString(
-
-                    500,
-
-                    420,
-
-                    f"Grand Total: Rs {grand_total}"
-
-                )
+    return df
 
 
-                # =====================
-                # THANK YOU
-                # =====================
-    c.line(
-                    100,
-                    350,
-                    500,
-                    350
-                )
-
-    c.setFont(
-                    "Helvetica-Bold",
-                    18
-                )
-
-    c.drawCentredString(
-                    300,
-                    320,
-                    "Thank You!"
-                )
+def money(value):
+    return f"₹{float(value):,.2f}"
 
 
-                # =====================
-                # LOGO
-                # =====================
+# =========================================================
+# CLOUDINARY
+# =========================================================
 
-    if logo:
-
-        logo_path = f"pdfs/{logo.name}"
-
-        with open(logo_path, "wb") as f:
-            f.write(logo.getbuffer())
-
-        c.drawImage(
-        logo_path,
-        240,
-        180,
-        width=120,
-        height=80,
-        mask="auto"
-    )
-
-    c.save()
-    return filename
 def upload_pdf(pdf_path):
-    """Upload a PDF to Cloudinary when configured; otherwise keep it local."""
     if not CLOUDINARY_READY:
         return None
 
@@ -492,1083 +207,1303 @@ def upload_pdf(pdf_path):
             unique_filename=True,
         )
         return result.get("secure_url")
+
     except Exception as exc:
-        # Do not stop invoice creation if the optional cloud service is down.
-        st.warning(f"Cloudinary upload was skipped: {exc}")
+        st.warning(f"PDF hosting could not be completed: {exc}")
         return None
 
 
-def send_whatsapp(phone, client_name, invoice_no, grand_total, pdf_url):
-    """Send a WhatsApp message only when Twilio is configured correctly."""
-    if not TWILIO_READY or twilio_client is None:
-        st.info("WhatsApp notification was skipped: Twilio credentials are not configured.")
-        return None
+# =========================================================
+# TWILIO WHATSAPP
+# =========================================================
+
+def send_whatsapp(phone, invoice_no, client_name, amount, pdf_url):
+    if not twilio_client:
+        return False, "Twilio is not configured."
 
     if not pdf_url:
-        st.info("WhatsApp notification was skipped because there is no public PDF link.")
-        return None
+        return False, "A hosted PDF link is required."
 
-    # Twilio requires both sender and recipient to use the WhatsApp channel.
-    from_number = TWILIO_WHATSAPP_NUMBER.strip()
-    if not from_number.startswith("whatsapp:"):
-        from_number = f"whatsapp:{from_number}"
+    phone = str(phone).strip()
+    phone = re.sub(r"[^\d+]", "", phone)
 
-    recipient = str(phone or "").strip().replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
-    if recipient.startswith("whatsapp:"):
-        recipient = recipient[len("whatsapp:"):]
-    if not recipient:
-        st.warning("WhatsApp notification was skipped: customer phone number is empty.")
-        return None
-    if not recipient.startswith("+"):
-        # Assume an unprefixed 10-digit number is an Indian mobile number.
-        digits = "".join(ch for ch in recipient if ch.isdigit())
-        recipient = f"+91{digits}" if len(digits) == 10 else f"+{digits}"
-    to_number = f"whatsapp:{recipient}"
+    if phone.startswith("+"):
+        recipient = phone
+    elif len(phone) == 10:
+        recipient = "+91" + phone
+    else:
+        return False, "Enter a valid phone number with country code."
 
-    if not from_number.startswith("whatsapp:+"):
-        st.warning("WhatsApp sender must be configured as whatsapp:+<countrycode><number> in .env.")
-        return None
+    sender = TWILIO_WHATSAPP_NUMBER
+
+    if not sender.startswith("whatsapp:"):
+        sender = "whatsapp:" + sender
+
+    recipient = "whatsapp:" + recipient
+
+    message = (
+        f"Hello {client_name},\n\n"
+        f"Your invoice {invoice_no} has been generated.\n"
+        f"Invoice amount: {money(amount)}\n\n"
+        f"View your invoice here:\n{pdf_url}\n\n"
+        f"Thank you for choosing us!"
+    )
 
     try:
-        message = twilio_client.messages.create(
-            from_=from_number,
-            to=to_number,
-            body=(
-                f"Hello {client_name},\n\n"
-                "Your invoice has been generated successfully.\n\n"
-                f"Invoice Number: {invoice_no}\n"
-                f"Grand Total: ₹{grand_total:.2f}\n\n"
-                f"Download Invoice: {pdf_url}"
+        twilio_client.messages.create(
+            from_=sender,
+            to=recipient,
+            body=message,
+        )
+        return True, "WhatsApp notification sent."
+
+    except Exception as exc:
+        return False, f"WhatsApp notification failed: {exc}"
+
+
+# =========================================================
+# PDF GENERATION
+# =========================================================
+
+def create_pdf(
+    invoice_no,
+    company_name,
+    company_address,
+    company_phone,
+    company_email,
+    company_gst,
+    client_name,
+    client_email,
+    client_phone,
+    invoice_date,
+    due_date,
+    products,
+    subtotal,
+    tax_amount,
+    discount_amount,
+    grand_total,
+    template,
+    logo_path=None,
+):
+    safe_invoice_no = re.sub(
+        r"[^A-Za-z0-9_-]", "_", str(invoice_no)
+    )
+
+    pdf_path = os.path.join(
+        PDF_DIR, f"{safe_invoice_no}.pdf"
+    )
+
+    doc = SimpleDocTemplate(
+        pdf_path,
+        pagesize=A4,
+        rightMargin=18 * mm,
+        leftMargin=18 * mm,
+        topMargin=18 * mm,
+        bottomMargin=18 * mm,
+    )
+
+    styles = getSampleStyleSheet()
+
+    title_style = ParagraphStyle(
+        "InvoiceTitle",
+        parent=styles["Title"],
+        fontSize=25,
+        leading=30,
+        textColor=colors.HexColor("#3156D3"),
+        alignment=2,
+        spaceAfter=8,
+    )
+
+    heading_style = ParagraphStyle(
+        "SectionHeading",
+        parent=styles["Heading2"],
+        fontSize=11,
+        textColor=colors.HexColor("#3156D3"),
+        spaceAfter=6,
+    )
+
+    normal_style = ParagraphStyle(
+        "NormalSmall",
+        parent=styles["Normal"],
+        fontSize=9,
+        leading=13,
+    )
+
+    story = []
+
+    if template == "Corporate":
+        primary = colors.HexColor("#14213D")
+        accent = colors.HexColor("#3156D3")
+    elif template == "Modern":
+        primary = colors.HexColor("#6C4AB6")
+        accent = colors.HexColor("#A78BFA")
+    elif template == "Minimal":
+        primary = colors.HexColor("#333333")
+        accent = colors.HexColor("#888888")
+    else:
+        primary = colors.HexColor("#3156D3")
+        accent = colors.HexColor("#7C8FE8")
+
+    title_style.textColor = primary
+    heading_style.textColor = primary
+
+    header_data = [
+        [
+            Paragraph(
+                f"<b>{html.escape(company_name)}</b><br/>"
+                f"{html.escape(company_address)}<br/>"
+                f"{html.escape(company_phone)}<br/>"
+                f"{html.escape(company_email)}<br/>"
+                f"GST: {html.escape(company_gst or 'N/A')}",
+                normal_style,
+            ),
+            Paragraph("INVOICE", title_style),
+        ]
+    ]
+
+    header_table = Table(
+        header_data,
+        colWidths=[95 * mm, 75 * mm],
+    )
+
+    header_table.setStyle(
+        TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("ALIGN", (1, 0), (1, 0), "RIGHT"),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 12),
+        ])
+    )
+
+    story.append(header_table)
+
+    if logo_path and os.path.exists(logo_path):
+        try:
+            logo = Image(
+                logo_path,
+                width=35 * mm,
+                height=20 * mm,
+                kind="proportional",
+            )
+            story.append(logo)
+        except Exception:
+            pass
+
+    story.append(
+        HRFlowable(
+            width="100%",
+            thickness=1.5,
+            color=accent,
+            spaceAfter=15,
+        )
+    )
+
+    story.append(Paragraph("BILL TO", heading_style))
+
+    client_data = [
+        [
+            Paragraph(
+                f"<b>{html.escape(client_name)}</b><br/>"
+                f"{html.escape(client_email)}<br/>"
+                f"{html.escape(client_phone or 'N/A')}",
+                normal_style,
+            ),
+            Paragraph(
+                f"<b>Invoice No:</b> {html.escape(str(invoice_no))}<br/>"
+                f"<b>Invoice Date:</b> {invoice_date}<br/>"
+                f"<b>Due Date:</b> {due_date}",
+                normal_style,
+            ),
+        ]
+    ]
+
+    client_table = Table(
+        client_data,
+        colWidths=[95 * mm, 75 * mm],
+    )
+
+    client_table.setStyle(
+        TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("ALIGN", (1, 0), (1, 0), "RIGHT"),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 15),
+        ])
+    )
+
+    story.append(client_table)
+    story.append(Spacer(1, 8))
+
+    table_data = [
+        ["Description", "Quantity", "Unit Price", "Total"]
+    ]
+
+    for product in products:
+        table_data.append([
+            product["name"],
+            str(product["quantity"]),
+            money(product["price"]),
+            money(product["total"]),
+        ])
+
+    product_table = Table(
+        table_data,
+        colWidths=[82 * mm, 25 * mm, 30 * mm, 33 * mm],
+        repeatRows=1,
+    )
+
+    product_table.setStyle(
+        TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), primary),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#DDDDDD")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [
+                colors.white,
+                colors.HexColor("#F5F7FB"),
+            ]),
+            ("ALIGN", (1, 1), (-1, -1), "RIGHT"),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 9),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
+        ])
+    )
+
+    story.append(product_table)
+    story.append(Spacer(1, 18))
+
+    totals_data = [
+        ["Subtotal", money(subtotal)],
+        ["Tax", money(tax_amount)],
+        ["Discount", f"-{money(discount_amount)}"],
+        ["Grand Total", money(grand_total)],
+    ]
+
+    totals_table = Table(
+        totals_data,
+        colWidths=[40 * mm, 35 * mm],
+        hAlign="RIGHT",
+    )
+
+    totals_table.setStyle(
+        TableStyle([
+            ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+            ("FONTNAME", (0, 0), (-1, -2), "Helvetica"),
+            ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+            ("BACKGROUND", (0, -1), (-1, -1), primary),
+            ("TEXTCOLOR", (0, -1), (-1, -1), colors.white),
+            ("TOPPADDING", (0, 0), (-1, -1), 8),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ])
+    )
+
+    story.append(totals_table)
+    story.append(Spacer(1, 35))
+
+    story.append(
+        Paragraph(
+            "<b>Thank you for your business!</b>",
+            ParagraphStyle(
+                "Thanks",
+                parent=styles["Normal"],
+                alignment=1,
+                fontSize=13,
+                textColor=primary,
             ),
         )
-        return message.sid
-    except Exception as exc:
-        st.warning(f"WhatsApp notification could not be sent: {exc}")
-        return None
+    )
+
+    story.append(Spacer(1, 8))
+
+    story.append(
+        Paragraph(
+            "This invoice was generated using Invoxa.",
+            ParagraphStyle(
+                "Footer",
+                parent=styles["Normal"],
+                alignment=1,
+                fontSize=8,
+                textColor=colors.grey,
+            ),
+        )
+    )
+
+    doc.build(story)
+
+    return pdf_path
+
+
+# =========================================================
+# STYLING
+# =========================================================
+
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+html, body, [class*="css"] {
+    font-family: 'Inter', sans-serif;
+}
+
+.stApp {
+    background: #F6F7FC;
+}
+
+section[data-testid="stSidebar"] {
+    background: #FFFFFF;
+    border-right: 1px solid #E8EAF2;
+}
+
+section[data-testid="stSidebar"] h1 {
+    color: #3156D3;
+    font-weight: 800;
+}
+
+h1, h2, h3 {
+    color: #202B46;
+    font-weight: 700;
+}
+
+div[data-testid="stMetric"] {
+    background: white;
+    padding: 20px;
+    border-radius: 14px;
+    border: 1px solid #E8EAF2;
+    box-shadow: 0 3px 12px rgba(30, 45, 90, 0.04);
+}
+
+div.stButton > button {
+    border-radius: 9px;
+    font-weight: 600;
+    border: 1px solid #DCE2F2;
+}
+
+div.stButton > button[kind="primary"] {
+    background: linear-gradient(90deg, #3156D3, #7654C8);
+    color: white;
+    border: none;
+}
+
+div[data-testid="stForm"] {
+    background: white;
+    padding: 20px;
+    border-radius: 14px;
+    border: 1px solid #E8EAF2;
+}
+
+.invoxa-brand {
+    font-size: 30px;
+    font-weight: 800;
+    letter-spacing: -1px;
+    color: #3156D3;
+}
+
+.invoxa-tagline {
+    color: #77809A;
+    font-size: 12px;
+    margin-top: -5px;
+}
+
+.page-subtitle {
+    color: #788198;
+    font-size: 14px;
+    margin-top: -10px;
+}
+
+</style>
+""", unsafe_allow_html=True)
+
+
+# =========================================================
+# SIDEBAR AND NAVIGATION
+# =========================================================
+
+with st.sidebar:
+    st.markdown(
+        '<div class="invoxa-brand">invoxa.</div>'
+        '<div class="invoxa-tagline">Smarter Invoicing. Simpler Business.</div>',
+        unsafe_allow_html=True,
+    )
+
+    st.divider()
+
+    page = st.radio(
+        "NAVIGATION",
+        [
+            "Dashboard",
+            "Create Invoice",
+            "Invoice History",
+        ],
+        label_visibility="visible",
+    )
+
+    st.divider()
+
+    st.caption("INTEGRATIONS")
+
+    st.write(
+        "☁️ Cloudinary: "
+        + ("Connected" if CLOUDINARY_READY else "Not configured")
+    )
+
+    st.write(
+        "💬 WhatsApp: "
+        + ("Connected" if twilio_client else "Not configured")
+    )
+
+    st.divider()
+
+    st.caption("Invoxa © 2026")
+
+
+# =========================================================
+# LOAD DATA
+# =========================================================
+
+df = load_database()
+df = update_overdue_status(df)
+
+if not df.empty:
+    save_database(df)
+
+
+# =========================================================
+# DASHBOARD
+# =========================================================
 
 if page == "Dashboard":
-    st.markdown('<div class="page-kicker">OVERVIEW</div>', unsafe_allow_html=True)
-    st.title("Good to see you 👋")
-    st.markdown('<div class="page-subtitle">Here is a snapshot of your invoicing activity.</div>', unsafe_allow_html=True)
-    dashboard_file = "database/invoices.csv"
-    if os.path.exists(dashboard_file):
-        dash = pd.read_csv(dashboard_file)
+
+    st.title("Dashboard")
+    st.markdown(
+        '<p class="page-subtitle">Your business overview at a glance.</p>',
+        unsafe_allow_html=True,
+    )
+
+    if df.empty:
+        st.info(
+            "Welcome to Invoxa! You haven't created any invoices yet. "
+            "Create your first invoice to see your business statistics."
+        )
+
+        if st.button("Create your first invoice", type="primary"):
+            st.session_state["go_create"] = True
+            st.rerun()
+
     else:
-        dash = pd.DataFrame()
-    if not dash.empty:
-        total_count = len(dash)
-        total_revenue = pd.to_numeric(dash.get("Grand Total", 0), errors="coerce").fillna(0).sum()
-        paid_count = int((dash.get("Status", pd.Series(dtype=str)) == "Paid").sum())
-        pending_count = int((dash.get("Status", pd.Series(dtype=str)).isin(["Pending", "Partial", "Overdue"])).sum())
-    else:
-        total_count, total_revenue, paid_count, pending_count = 0, 0, 0, 0
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Total invoices", f"{total_count:,}", "All records")
-    m2.metric("Invoice value", f"₹{total_revenue:,.0f}", "Total billed")
-    m3.metric("Paid invoices", f"{paid_count:,}", "Successfully paid")
-    m4.metric("Needs attention", f"{pending_count:,}", "Pending / partial / overdue")
-    st.markdown("### Quick actions")
-    q1, q2 = st.columns(2)
-    with q1:
-        with st.container(border=True):
-            st.markdown("#### ✨ Create a new invoice")
-            st.write("Add customer and product details, generate a PDF and share it.")
-            st.button(
-                "Create invoice →",
-                key="dash_create",
-                use_container_width=True,
-                on_click=navigate_to,
-                args=("Create Invoice",),
+        total_invoices = len(df)
+        total_revenue = df["Grand Total"].sum()
+        total_paid = df["Amount Paid"].sum()
+        total_pending = df["Remaining"].sum()
+
+        paid_count = (df["Status"] == "Paid").sum()
+        pending_count = (df["Remaining"] > 0).sum()
+        overdue_count = (df["Status"] == "Overdue").sum()
+
+        c1, c2, c3, c4 = st.columns(4)
+
+        c1.metric("Total Invoices", total_invoices)
+        c2.metric("Total Revenue", money(total_revenue))
+        c3.metric("Amount Received", money(total_paid))
+        c4.metric("Outstanding", money(total_pending))
+
+        st.divider()
+
+        left, right = st.columns(2)
+
+        with left:
+            st.subheader("Invoice Status")
+
+            status_data = (
+                df["Status"]
+                .value_counts()
+                .reset_index()
             )
-    with q2:
-        with st.container(border=True):
-            st.markdown("#### 📊 Review invoice history")
-            st.write("Search invoices, monitor payment status and explore analytics.")
-            st.button(
-                "View history →",
-                key="dash_history",
-                use_container_width=True,
-                on_click=navigate_to,
-                args=("Invoice History",),
+
+            status_data.columns = ["Status", "Count"]
+
+            fig = px.pie(
+                status_data,
+                names="Status",
+                values="Count",
+                hole=0.55,
             )
-    if not dash.empty:
-        st.markdown("### Recent invoices")
-        st.dataframe(dash.tail(8).iloc[::-1], use_container_width=True, hide_index=True)
-    else:
-        st.info("No invoices yet. Create your first invoice to see your business overview here.")
 
-elif page == "Create Invoice":
-   
-    st.markdown('<div class="page-kicker">BILLING WORKSPACE</div>', unsafe_allow_html=True)
-    st.title("Create an invoice")
-    st.markdown('<div class="page-subtitle">Build a professional invoice and share it with your customer.</div>', unsafe_allow_html=True)
+            st.plotly_chart(fig, use_container_width=True)
 
-    # =========================
-    # Client Details
-    # =========================
+        with right:
+            st.subheader("Revenue Overview")
 
-    st.markdown("### 01 · Customer details")
-    logo = st.file_uploader(
-    "Upload Company Logo",
-    type=[
-        "png",
-        "jpg",
-        "jpeg"
-    ]
-    )
-    
+            revenue_data = df.copy()
+            revenue_data["Date"] = pd.to_datetime(
+                revenue_data["Date"], errors="coerce"
+            )
 
-    invoice_no = st.text_input("Invoice Number")
-    client_name = st.text_input("Client Name")
-    client_email = st.text_input("Client Email")
-    client_phone = st.text_input(
-    "Client WhatsApp Number",
-    placeholder="+91XXXXXXXXXX"
-)
-    invoice_date = st.date_input("Invoice Date")
-    # =========================
-# COMPANY DETAILS
-# =========================
+            revenue_data = revenue_data.dropna(subset=["Date"])
 
-    st.markdown("### 02 · Your business details")
-
-    company_name = st.text_input(
-    "Company Name"
-    )
-
-    company_address = st.text_area(
-    "Company Address"
-    )
-
-    company_phone = st.text_input(
-    "Company Phone"
-    )
-
-    company_email = st.text_input(
-    "Company Email"
-    )
-
-    company_gst = st.text_input(
-    "GST Number"
-    )
-
-    # =========================
-    # Product Details
-    # =========================
-
-    st.markdown("### 03 · Line items")
-
-    num_products = st.number_input(
-        "Number of Products",
-        min_value=1,
-        value=1,
-        step=1
-    )
-
-    products = []
-
-    for i in range(num_products):
-
-        st.subheader(f"Item {i + 1}")
-
-        product_name = st.text_input(
-            f"Product Name {i + 1}",
-            key=f"product_{i}"
-        )
-
-        quantity = st.number_input(
-            f"Quantity {i + 1}",
-            min_value=1,
-            value=1,
-            key=f"qty_{i}"
-        )
-
-        price = st.number_input(
-            f"Price {i + 1}",
-            min_value=0.0,
-            value=0.0,
-            key=f"price_{i}"
-        )
-
-        products.append({
-            "name": product_name,
-            "qty": quantity,
-            "price": price
-        })
-
-    # =========================
-    # Tax & Discount
-    # =========================
-
-    tax_percent = st.number_input(
-        "Tax %",
-        min_value=0.0,
-        value=18.0
-    )
-
-    discount_percent = st.number_input(
-        "Discount %",
-        min_value=0.0,
-        value=0.0
-    )
-
-    # =========================
-    # Calculations
-    # =========================
-
-    subtotal = 0
-
-    for item in products:
-        subtotal += item["qty"] * item["price"]
-
-    tax_amount = subtotal * tax_percent / 100
-
-    discount_amount = subtotal * discount_percent / 100
-
-    grand_total = subtotal + tax_amount - discount_amount
-
-    # =========================
-    # Invoice Summary
-    # =========================
-    template = st.selectbox(
-    "Choose Invoice Template",
-    [
-        "Classic",
-        "Corporate",
-        "Modern",
-        "Minimal"
-    ]
-)
-
-    st.markdown("### 04 · Review & generate")
-
-    generate = st.button(
-        "📄 Generate Invoice",
-        use_container_width=True
-    )
-
-    if generate:
-        if company_name == "":
-            st.error("Enter Company Name")
-            st.stop()
-
-        if company_address == "":
-             st.error("Enter Company Address")
-             st.stop()
- 
-        if company_phone == "":
-            st.error("Enter Company Phone")
-            st.stop()
-
-        if company_email == "":
-            st.error("Enter Company Email")
-            st.stop()
-
-        # Validation
-
-        if invoice_no == "":
-            st.error("Enter Invoice Number")
-            st.stop()
-
-        if client_name == "":
-            st.error("Enter Client Name")
-            st.stop()
-
-        if client_email == "":
-            st.error("Enter Client Email")
-            st.stop()
-
-        if "@" not in client_email:
-            st.error("Invalid Email")
-            st.stop()
-
-        for item in products:
-
-            if item["name"] == "":
-                st.error("Enter Product Name")
-                st.stop()
-
-        csv_file = "database/invoices.csv"
-
-        if os.path.exists(csv_file):
-
-            old_data = pd.read_csv(csv_file)
-
-            if invoice_no in old_data[
-                "Invoice No"
-            ].astype(str).values:
-
-                st.error(
-                    "Invoice Number Already Exists"
+            if not revenue_data.empty:
+                revenue_data["Month"] = (
+                    revenue_data["Date"].dt.strftime("%b %Y")
                 )
 
-                st.stop()
+                monthly = (
+                    revenue_data.groupby("Month")["Grand Total"]
+                    .sum()
+                    .reset_index()
+                )
 
-        
+                fig = px.bar(
+                    monthly,
+                    x="Month",
+                    y="Grand Total",
+                    labels={"Grand Total": "Revenue"},
+                )
 
-        st.header("Invoice Preview")
+                st.plotly_chart(fig, use_container_width=True)
+            else:
+                st.info("No valid invoice dates available.")
 
-        st.write(f"Invoice Number: {invoice_no}")
-        st.write(f"Client Name: {client_name}")
-        st.write(f"Client Email: {client_email}")
-        st.write(f"Invoice Date: {invoice_date}")
+        st.divider()
 
-        invoice_data = []
+        st.subheader("Recent Invoices")
 
-        for item in products:
+        recent = df.tail(5).iloc[::-1]
 
-            total = (
-                item["qty"]
-                *
-                item["price"]
-            )
-
-            invoice_data.append(
-                {
-                    "Product": item["name"],
-                    "Quantity": item["qty"],
-                    "Price": item["price"],
-                    "Total": total
-                }
-            )
-
-        df_preview = pd.DataFrame(
-            invoice_data
-        )
-
-        st.table(
-            df_preview
-        )
-
-        st.write(
-            f"Grand Total : ₹{grand_total:.2f}"
-        )
-
-        # =========================
-        # Generate PDF
-        # =========================
-
-        pdf = create_pdf(
-               invoice_no,
-                client_name,
-                invoice_date,
-                products,
-                grand_total,
-                company_name,
-                company_address,
-                company_phone,
-                company_email,
-                company_gst,
-                logo,
-                template
-            )
-        st.write("PDF Path:", pdf)
-
-        st.write(
-    "Exists:",
-    os.path.exists(pdf)
-        )
-
-        st.write(
-    "Size:",
-    os.path.getsize(pdf)
-)
-        
-
-        # Keep local PDF generation/download available even if cloud integrations
-        # are not configured or a third-party API is temporarily unavailable.
-        pdf_url = upload_pdf(pdf)
-        if pdf_url:
-            st.success("PDF uploaded to Cloudinary successfully!")
-            st.markdown(f"[Open hosted PDF]({pdf_url})")
-            sid = send_whatsapp(
-                client_phone,
-                client_name,
-                invoice_no,
-                grand_total,
-                pdf_url,
-            )
-            if sid:
-                st.success("WhatsApp notification sent successfully!")
-        else:
-            st.info("PDF saved locally. Cloudinary is not configured or the upload was unavailable; local download is still available below.")
-        with open(
-            pdf,
-            "rb"
-        ) as file:
-
-            st.download_button(
-                "⬇ Download PDF",
-                file,
-                file_name=f"{invoice_no}.pdf"
-            )
-
-
-
-        invoice_record = {
-
-            "Invoice No": invoice_no,
-
-            "Client Name": client_name,
-
-            "Client Email": client_email,
-
-            "Date": str(invoice_date),
-
-            "Subtotal": subtotal,
-
-            "Tax": tax_amount,
-
-            "Discount": discount_amount,
-
-            "Grand Total": grand_total,
-
-            "Amount Paid": 0,
-
-            "Remaining": grand_total,
-
-            "Status": "Pending"
-        }
-
-        new_invoice = pd.DataFrame(
-            [invoice_record]
-        )
-        csv_file = "database/invoices.csv"
-
-        if os.path.exists(csv_file):
-
-            old_data = pd.read_csv(
-                csv_file
-            )
-
-            updated = pd.concat(
+        st.dataframe(
+            recent[
                 [
-                    old_data,
-                    new_invoice
-                ],
-                ignore_index=True
+                    "Invoice No",
+                    "Client Name",
+                    "Date",
+                    "Grand Total",
+                    "Remaining",
+                    "Status",
+                ]
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+
+        st.divider()
+
+        a, b, c = st.columns(3)
+
+        a.metric("Paid Invoices", paid_count)
+        b.metric("Pending Invoices", pending_count)
+        c.metric("Overdue Invoices", overdue_count)
+
+
+# =========================================================
+# CREATE INVOICE
+# =========================================================
+
+elif page == "Create Invoice":
+
+    st.title("Create New Invoice")
+    st.markdown(
+        '<p class="page-subtitle">Generate a professional invoice for your client.</p>',
+        unsafe_allow_html=True,
+    )
+
+    with st.form("invoice_form"):
+
+        st.subheader("Company Details")
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+            company_name = st.text_input(
+                "Company Name *",
+                placeholder="Your business name",
             )
 
-            updated.to_csv(
-                csv_file,
-                index=False
+            company_phone = st.text_input(
+                "Company Phone *",
+                placeholder="+91 XXXXX XXXXX",
             )
+
+            company_email = st.text_input(
+                "Company Email *",
+            )
+
+        with col2:
+            company_address = st.text_area(
+                "Company Address *",
+            )
+
+            company_gst = st.text_input(
+                "GST Number",
+                placeholder="Optional",
+            )
+
+            logo_file = st.file_uploader(
+                "Company Logo",
+                type=["png", "jpg", "jpeg"],
+            )
+
+        st.divider()
+
+        st.subheader("Client Details")
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+            client_name = st.text_input("Client Name *")
+            client_email = st.text_input("Client Email *")
+
+        with col2:
+            client_phone = st.text_input(
+                "Client Phone",
+                placeholder="+91 XXXXX XXXXX",
+            )
+
+        st.divider()
+
+        st.subheader("Invoice Details")
+
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+            invoice_no = st.text_input(
+                "Invoice Number *",
+                value=f"INV-{datetime.now().strftime('%Y%m%d-%H%M%S')}",
+            )
+
+        with col2:
+            invoice_date = st.date_input(
+                "Invoice Date",
+                value=date.today(),
+            )
+
+        with col3:
+            due_date = st.date_input(
+                "Due Date",
+                value=date.today(),
+            )
+
+        st.divider()
+
+        st.subheader("Products / Services")
+
+        product_count = st.number_input(
+            "Number of products or services",
+            min_value=1,
+            max_value=15,
+            value=1,
+            step=1,
+        )
+
+        products = []
+
+        for i in range(int(product_count)):
+            st.markdown(f"**Item {i + 1}**")
+
+            col1, col2, col3 = st.columns([3, 1, 2])
+
+            with col1:
+                product_name = st.text_input(
+                    "Description",
+                    key=f"product_name_{i}",
+                )
+
+            with col2:
+                quantity = st.number_input(
+                    "Quantity",
+                    min_value=1,
+                    value=1,
+                    key=f"quantity_{i}",
+                )
+
+            with col3:
+                price = st.number_input(
+                    "Unit Price (₹)",
+                    min_value=0.0,
+                    value=0.0,
+                    step=100.0,
+                    key=f"price_{i}",
+                )
+
+            products.append({
+                "name": product_name,
+                "quantity": quantity,
+                "price": price,
+                "total": quantity * price,
+            })
+
+        st.divider()
+
+        st.subheader("Tax and Discount")
+
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+            tax_percent = st.number_input(
+                "Tax (%)",
+                min_value=0.0,
+                max_value=100.0,
+                value=18.0,
+            )
+
+        with col2:
+            discount_percent = st.number_input(
+                "Discount (%)",
+                min_value=0.0,
+                max_value=100.0,
+                value=0.0,
+            )
+
+        with col3:
+            template = st.selectbox(
+                "Invoice Template",
+                ["Classic", "Corporate", "Modern", "Minimal"],
+            )
+
+        subtotal = sum(p["total"] for p in products)
+        tax_amount = subtotal * tax_percent / 100
+        discount_amount = subtotal * discount_percent / 100
+        grand_total = subtotal + tax_amount - discount_amount
+
+        st.divider()
+
+        st.subheader("Invoice Summary")
+
+        a, b, c, d = st.columns(4)
+
+        a.metric("Subtotal", money(subtotal))
+        b.metric("Tax", money(tax_amount))
+        c.metric("Discount", money(discount_amount))
+        d.metric("Grand Total", money(grand_total))
+
+        submitted = st.form_submit_button(
+            "Generate Invoice",
+            type="primary",
+            use_container_width=True,
+        )
+
+    if submitted:
+
+        errors = []
+
+        if not company_name.strip():
+            errors.append("Enter your company name.")
+
+        if not company_address.strip():
+            errors.append("Enter your company address.")
+
+        if not company_phone.strip():
+            errors.append("Enter your company phone.")
+
+        if not company_email.strip() or "@" not in company_email:
+            errors.append("Enter a valid company email.")
+
+        if not client_name.strip():
+            errors.append("Enter the client's name.")
+
+        if not client_email.strip() or "@" not in client_email:
+            errors.append("Enter a valid client email.")
+
+        if not invoice_no.strip():
+            errors.append("Enter an invoice number.")
+
+        if invoice_date > due_date:
+            errors.append("Due date cannot be before invoice date.")
+
+        if grand_total < 0:
+            errors.append("Grand total cannot be negative.")
+
+        if any(not p["name"].strip() for p in products):
+            errors.append("Enter a description for every product.")
+
+        if df["Invoice No"].astype(str).str.lower().eq(
+            invoice_no.strip().lower()
+        ).any():
+            errors.append("This invoice number already exists.")
+
+        if errors:
+            for error in errors:
+                st.error(error)
 
         else:
+            logo_path = None
 
-            new_invoice.to_csv(
-                csv_file,
-                index=False
+            if logo_file:
+                logo_path = os.path.join(
+                    PDF_DIR,
+                    "company_logo_" + re.sub(
+                        r"[^A-Za-z0-9_-]", "_", invoice_no
+                    ) + ".png",
+                )
+
+                with open(logo_path, "wb") as f:
+                    f.write(logo_file.getbuffer())
+
+            pdf_path = create_pdf(
+                invoice_no=invoice_no,
+                company_name=company_name,
+                company_address=company_address,
+                company_phone=company_phone,
+                company_email=company_email,
+                company_gst=company_gst,
+                client_name=client_name,
+                client_email=client_email,
+                client_phone=client_phone,
+                invoice_date=invoice_date.strftime("%d-%m-%Y"),
+                due_date=due_date.strftime("%d-%m-%Y"),
+                products=products,
+                subtotal=subtotal,
+                tax_amount=tax_amount,
+                discount_amount=discount_amount,
+                grand_total=grand_total,
+                template=template,
+                logo_path=logo_path,
             )
-        st.success(
-        "Invoice Saved Successfully!"
-         )
-        
-    
+
+            pdf_url = upload_pdf(pdf_path)
+
+            new_record = {
+                "Invoice No": invoice_no.strip(),
+                "Client Name": client_name.strip(),
+                "Client Email": client_email.strip(),
+                "Client Phone": client_phone.strip(),
+                "Date": invoice_date.isoformat(),
+                "Due Date": due_date.isoformat(),
+                "Subtotal": subtotal,
+                "Tax": tax_amount,
+                "Discount": discount_amount,
+                "Grand Total": grand_total,
+                "Amount Paid": 0.0,
+                "Remaining": grand_total,
+                "Status": (
+                    "Overdue"
+                    if due_date < date.today()
+                    else "Pending"
+                ),
+                "PDF URL": pdf_url or "",
+            }
+
+            updated_df = pd.concat(
+                [df, pd.DataFrame([new_record])],
+                ignore_index=True,
+            )
+
+            save_database(updated_df)
+
+            st.success("Your invoice has been generated successfully!")
+
+            st.subheader("Download Invoice")
+
+            with open(pdf_path, "rb") as pdf_file:
+                st.download_button(
+                    "Download PDF",
+                    data=pdf_file,
+                    file_name=f"{invoice_no}.pdf",
+                    mime="application/pdf",
+                    type="primary",
+                )
+
+            if pdf_url:
+                st.markdown(
+                    f"[Open hosted invoice PDF]({pdf_url})"
+                )
+            else:
+                st.info(
+                    "The PDF is available locally. Configure Cloudinary "
+                    "to create a hosted link."
+                )
+
+            st.divider()
+
+            if client_phone:
+                if pdf_url:
+                    if st.button("Send WhatsApp Notification"):
+                        success, message = send_whatsapp(
+                            client_phone,
+                            invoice_no,
+                            client_name,
+                            grand_total,
+                            pdf_url,
+                        )
+
+                        if success:
+                            st.success(message)
+                        else:
+                            st.error(message)
+                else:
+                    st.info(
+                        "WhatsApp sending requires a hosted PDF link. "
+                        "Configure Cloudinary first."
+                    )
+
+            st.info(
+                "Invoice saved. You can view it under Invoice History."
+            )
+
+
+# =========================================================
+# INVOICE HISTORY
+# =========================================================
+
 elif page == "Invoice History":
 
-    st.markdown('<div class="page-kicker">RECORDS & ANALYTICS</div>', unsafe_allow_html=True)
-    st.title("Invoice history")
-    st.markdown('<div class="page-subtitle">Track payments, review performance and manage every invoice.</div>', unsafe_allow_html=True)
+    st.title("Invoice History")
+    st.markdown(
+        '<p class="page-subtitle">Manage invoices, payments and client records.</p>',
+        unsafe_allow_html=True,
+    )
 
-    csv_file = "database/invoices.csv"
+    df = load_database()
+    df = update_overdue_status(df)
 
-    if os.path.exists(csv_file):
+    if not df.empty:
+        save_database(df)
 
-        df = pd.read_csv(
-            csv_file
+    if df.empty:
+
+        st.info(
+            "No invoices available yet. Create your first invoice "
+            "to see it here."
         )
 
     else:
 
-        df = pd.DataFrame()
+        # -------------------------------------------------
+        # SEARCH AND FILTERS
+        # -------------------------------------------------
 
-    if "Remaining" not in df.columns:
+        st.subheader("Search and Filter")
 
-        df["Remaining"] = df["Grand Total"]
+        col1, col2 = st.columns(2)
 
-    df.to_csv(
-        csv_file,
-        index=False
-    )
+        with col1:
+            search_text = st.text_input(
+                "Search by invoice number or client name",
+            )
 
-    col1, col2, col3, col4, col5 = st.columns(5)
+        with col2:
+            status_options = [
+                "All",
+                "Paid",
+                "Pending",
+                "Partial",
+                "Overdue",
+            ]
 
-    with col1:
+            selected_status = st.selectbox(
+                "Filter by status",
+                status_options,
+            )
 
-        st.metric(
-            "Total Invoices",
-            len(df)
-        )
+        filtered_df = df.copy()
 
-        st.metric(
-            "Overdue",
-            len(
-                df[
-                    df["Status"]
-                    ==
-                    "Overdue"
+        if search_text:
+            search_text = search_text.lower()
+
+            filtered_df = filtered_df[
+                filtered_df["Invoice No"].astype(str).str.lower().str.contains(
+                    search_text, na=False
+                )
+                |
+                filtered_df["Client Name"].astype(str).str.lower().str.contains(
+                    search_text, na=False
+                )
+            ]
+
+        if selected_status != "All":
+            filtered_df = filtered_df[
+                filtered_df["Status"] == selected_status
+            ]
+
+        st.dataframe(
+            filtered_df[
+                [
+                    "Invoice No",
+                    "Client Name",
+                    "Date",
+                    "Due Date",
+                    "Grand Total",
+                    "Amount Paid",
+                    "Remaining",
+                    "Status",
                 ]
-            )
+            ],
+            use_container_width=True,
+            hide_index=True,
         )
 
-    with col2:
+        st.divider()
 
-        paid = len(
-            df[
-                df["Status"]
-                ==
-                "Paid"
-            ]
-        )
+        # -------------------------------------------------
+        # EXPORTS
+        # -------------------------------------------------
 
-        st.metric(
-            "Paid",
-            paid
-        )
+        st.subheader("Export Invoice Data")
 
-    with col3:
+        col1, col2 = st.columns(2)
 
-        partial = len(
-            df[
-                df["Status"]
-                ==
-                "Partial"
-            ]
-        )
+        with col1:
+            csv_data = filtered_df.to_csv(index=False).encode("utf-8")
 
-        st.metric(
-            "Partial",
-            partial
-        )
-
-    with col4:
-
-        pending = len(
-            df[
-                df["Status"]
-                ==
-                "Pending"
-            ]
-        )
-
-        st.metric(
-            "Pending",
-            pending
-        )
-
-    with col5:
-
-        revenue = df[
-            "Grand Total"
-        ].sum()
-
-        st.metric(
-            "Revenue",
-            f"₹{revenue:,.0f}"
-        )
-
-    search = st.text_input(
-        "Search Client"
-    )
-
-    filter_status = st.selectbox(
-        "Filter By Status",
-        [
-            "All",
-            "Pending",
-            "Paid",
-            "Overdue"
-        ]
-    )
-
-    filtered_df = df.copy()
-
-    if search:
-
-        filtered_df = filtered_df[
-            filtered_df[
-                "Client Name"
-            ].str.contains(
-                search,
-                case=False,
-                na=False
-            )
-        ]
-
-    if filter_status != "All":
-
-        filtered_df = filtered_df[
-            filtered_df[
-                "Status"
-            ] == filter_status
-        ]
-    st.subheader(
-    "Filter By Date"
-    )
-
-    start_date = st.date_input(
-        "Start Date"
-    )
-
-    end_date = st.date_input(
-        "End Date"
-    )
-    filtered_df["Date"] = pd.to_datetime(
-    filtered_df["Date"]
-    )
-    filtered_df = filtered_df[
-
-    (
-        filtered_df["Date"]
-
-        >=
-
-        pd.to_datetime(
-            start_date
-        )
-
-    )
-
-    &
-
-    (
-
-        filtered_df["Date"]
-
-        <=
-
-        pd.to_datetime(
-            end_date
-        )
-
-    )
-
-]
-    st.metric(
-
-    "Filtered Revenue",
-
-    f"₹{filtered_df['Grand Total'].sum():,.0f}"
-
-)
-    st.dataframe(
-    filtered_df
-) 
-    st.markdown("### 📊 Invoice analytics")
-
-    chart_df = (
-            
-            df.groupby(
-                "Status",
-                as_index=False
-            )[
-                "Grand Total"
-            ]
-            .sum()
-        )
-
-    fig = px.bar(
-
-            chart_df,
-
-            x="Status",
-
-            y="Grand Total",
-
-            title="Revenue by Invoice Status",
-
-            color="Status",
-
-            text="Grand Total"
-        )
-
-    fig.update_layout(
-
-            xaxis_title="Invoice Status",
-
-            yaxis_title="Revenue (₹)",
-
-            height=500,
-
-            title_x=0.5
-        )
-
-    fig.update_traces(
-
-            textposition="outside"
-        )
-
-    st.plotly_chart(
-
-            fig,
-
-            use_container_width=True
-        )
-        
-
-        # ====================
-        # Analytics
-        # ====================
-
-    
-    st.subheader(
-        "Invoice Distribution"
-    )
-
-    pie = px.pie(
-
-    df,
-
-        names="Status",
-
-        title="Invoices by Status"
-    )
-
-    st.plotly_chart(
-        pie,
-        use_container_width=True
-    )
-    status_count = (
-    df["Status"]
-    .value_counts()
-    )
-
-    st.subheader(
-            "Invoice Distribution"
-        )
-
-    st.dataframe(
-            status_count
-        )
-
-    st.subheader(
-                "Payment Overview"
+            st.download_button(
+                "Download CSV",
+                data=csv_data,
+                file_name="invoxa_invoices.csv",
+                mime="text/csv",
+                use_container_width=True,
             )
 
-    payment_invoice = st.selectbox(
+        with col2:
+            excel_buffer = io.BytesIO()
+
+            try:
+                with pd.ExcelWriter(
+                    excel_buffer,
+                    engine="openpyxl",
+                ) as writer:
+                    filtered_df.to_excel(
+                        writer,
+                        index=False,
+                        sheet_name="Invoices",
+                    )
+
+                st.download_button(
+                    "Download Excel",
+                    data=excel_buffer.getvalue(),
+                    file_name="invoxa_invoices.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                )
+
+            except ImportError:
+                st.warning(
+                    "Excel export needs openpyxl. Add openpyxl "
+                    "to requirements.txt."
+                )
+
+        st.divider()
+
+        # -------------------------------------------------
+        # PAYMENT OVERVIEW
+        # -------------------------------------------------
+
+        st.subheader("Payment Overview")
+
+        payment_invoice = st.selectbox(
             "Select Invoice",
-            df["Invoice No"],
-            key="payment_view"
+            df["Invoice No"].astype(str).tolist(),
+            key="payment_view",
         )
 
-    selected = df[
-        df["Invoice No"]
-        ==
-        payment_invoice
-    ].iloc[0]
+        selected_rows = df[
+            df["Invoice No"].astype(str) == payment_invoice
+        ]
 
-    c1, c2, c3 = st.columns(3)
+        if not selected_rows.empty:
 
-    paid = selected.get(
-        "Amount Paid",
-        0
-    )
+            selected = selected_rows.iloc[0]
 
-    with c1:
+            paid = float(selected["Amount Paid"])
+            remaining = float(selected["Remaining"])
+            total = float(selected["Grand Total"])
 
-        st.metric(
-            "Paid",
-            f"₹{paid}"
-        )
-            
+            c1, c2, c3 = st.columns(3)
 
-        with c2:
-            st.metric(
-                "Remaining",
-                f"₹{selected['Remaining']}"
+            c1.metric("Total Amount", money(total))
+            c2.metric("Paid", money(paid))
+            c3.metric("Remaining", money(remaining))
+
+            progress = paid / total if total > 0 else 0
+
+            st.progress(min(max(progress, 0), 1))
+
+            st.caption(f"{progress * 100:.1f}% paid")
+
+            st.divider()
+
+            # ---------------------------------------------
+            # RECORD PAYMENT
+            # ---------------------------------------------
+
+            st.subheader("Record a Payment")
+
+            with st.form("payment_form"):
+
+                payment_amount = st.number_input(
+                    "Payment Amount (₹)",
+                    min_value=0.0,
+                    max_value=max(remaining, 0.0),
+                    value=0.0,
+                    step=100.0,
+                )
+
+                payment_submit = st.form_submit_button(
+                    "Update Payment",
+                    type="primary",
+                )
+
+            if payment_submit:
+
+                if payment_amount <= 0:
+                    st.error("Enter a payment amount greater than zero.")
+
+                elif payment_amount > remaining:
+                    st.error("Payment cannot exceed the remaining amount.")
+
+                else:
+                    new_paid = paid + payment_amount
+                    new_remaining = max(total - new_paid, 0)
+
+                    df.loc[
+                        df["Invoice No"].astype(str) == payment_invoice,
+                        "Amount Paid"
+                    ] = new_paid
+
+                    df.loc[
+                        df["Invoice No"].astype(str) == payment_invoice,
+                        "Remaining"
+                    ] = new_remaining
+
+                    if new_remaining <= 0:
+                        new_status = "Paid"
+                    elif new_paid > 0:
+                        new_status = "Partial"
+                    else:
+                        new_status = "Pending"
+
+                    df.loc[
+                        df["Invoice No"].astype(str) == payment_invoice,
+                        "Status"
+                    ] = new_status
+
+                    save_database(df)
+
+                    st.success("Payment updated successfully!")
+                    st.rerun()
+
+            st.divider()
+
+            # ---------------------------------------------
+            # INVOICE PDF
+            # ---------------------------------------------
+
+            st.subheader("Invoice PDF")
+
+            pdf_url = str(selected.get("PDF URL", "")).strip()
+
+            if pdf_url.startswith("https://"):
+                st.markdown(
+                    f"[Open Invoice PDF]({pdf_url})"
+                )
+            else:
+                safe_name = re.sub(
+                    r"[^A-Za-z0-9_-]",
+                    "_",
+                    payment_invoice,
+                )
+
+                local_pdf = os.path.join(
+                    PDF_DIR,
+                    f"{safe_name}.pdf",
+                )
+
+                if os.path.exists(local_pdf):
+                    with open(local_pdf, "rb") as f:
+                        st.download_button(
+                            "Download Invoice PDF",
+                            data=f,
+                            file_name=f"{safe_name}.pdf",
+                            mime="application/pdf",
+                        )
+                else:
+                    st.info("No PDF file is available for this invoice.")
+
+            st.divider()
+
+            # ---------------------------------------------
+            # EMAIL REMINDER
+            # ---------------------------------------------
+
+            st.subheader("Client Reminder")
+
+            client_email = str(
+                selected.get("Client Email", "")
+            ).strip()
+
+            if client_email and "@" in client_email:
+
+                subject = urllib.parse.quote(
+                    f"Payment reminder for invoice {payment_invoice}"
+                )
+
+                body = urllib.parse.quote(
+                    f"Hello {selected['Client Name']},\n\n"
+                    f"This is a reminder regarding invoice "
+                    f"{payment_invoice}.\n"
+                    f"Total amount: {money(total)}\n"
+                    f"Amount paid: {money(paid)}\n"
+                    f"Remaining amount: {money(remaining)}\n\n"
+                    f"Please arrange the remaining payment.\n\n"
+                    f"Thank you."
+                )
+
+                mailto = (
+                    f"mailto:{client_email}"
+                    f"?subject={subject}&body={body}"
+                )
+
+                st.markdown(
+                    f"[Prepare Email Reminder]({mailto})"
+                )
+
+                st.caption(
+                    "This opens your email application with a prepared "
+                    "reminder. It does not send automatically."
+                )
+
+            else:
+                st.info("No valid client email is available.")
+
+            st.divider()
+
+            # ---------------------------------------------
+            # DUPLICATE INVOICE
+            # ---------------------------------------------
+
+            st.subheader("Duplicate Invoice")
+
+            st.caption(
+                "Create a copy of this invoice with a new invoice number."
             )
 
-        with c3:
-            
-                percent = (
-        selected["Amount Paid"]
-        /
-        selected["Grand Total"]
-        ) * 100
+            if st.button("Duplicate Selected Invoice"):
 
-        st.metric(
-                "Progress",
-                f"{percent:.0f}%"
-            )
+                base_copy_no = f"{payment_invoice}_COPY"
+                copy_no = base_copy_no
+                counter = 1
 
-        st.progress(
-            percent / 100
-        )
+                existing_numbers = (
+                    df["Invoice No"].astype(str).tolist()
+                )
 
-        st.subheader(
-            "Export Data"
-        )
+                while copy_no in existing_numbers:
+                    counter += 1
+                    copy_no = f"{base_copy_no}_{counter}"
 
-        excel_file = io.BytesIO()
+                duplicate = selected.copy()
 
-        with pd.ExcelWriter(
-            excel_file,
-            engine="openpyxl"
-        ) as writer:
+                duplicate["Invoice No"] = copy_no
+                duplicate["Date"] = date.today().isoformat()
+                duplicate["Amount Paid"] = 0.0
+                duplicate["Remaining"] = duplicate["Grand Total"]
+                duplicate["Status"] = "Pending"
+                duplicate["PDF URL"] = ""
 
-            df.to_excel(
-                writer,
-                index=False,
-                sheet_name="Invoices"
-            )
+                df = pd.concat(
+                    [df, pd.DataFrame([duplicate])],
+                    ignore_index=True,
+                )
 
-        excel_file.seek(0)
+                save_database(df)
 
-        st.download_button(
-            label="⬇ Download Excel",
-            data=excel_file,
-            file_name="invoices.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        )
+                st.success(
+                    f"Invoice duplicated successfully. New number: {copy_no}"
+                )
 
-        csv = df.to_csv(
-            index=False
-        )
-
-        st.download_button(
-            "⬇ Download CSV",
-            csv,
-            "invoices.csv"
-        )
-
-    st.subheader(
-        "Update Payment Status"
-    )
-
-    st.subheader(
-        "Partial Payment"
-    )
-
-    payment_invoice = st.selectbox(
-        "Select Invoice For Payment",
-        df["Invoice No"],
-        key="payment"
-    )
-
-    paid_amount = st.number_input(
-        "Enter Amount Paid",
-        min_value=0.0,
-        value=0.0
-    )
-
-    if st.button("Record Payment"):
-
-        idx = df[
-            df["Invoice No"] == payment_invoice
-        ].index[0]
-
-        total = df.loc[
-            idx,
-            "Grand Total"
-        ]
-
-        remaining = total - paid_amount
-
-        df.loc[
-            idx,
-            "Amount Paid"
-        ] += paid_amount
-
-        df.loc[
-            idx,
-            "Remaining"
-        ] -= paid_amount
-
-        remaining = df.loc[
-            idx,
-            "Remaining"
-        ]
-
-        if remaining <= 0:
-
-            df.loc[
-                idx,
-                "Status"
-            ] = "Paid"
-
-        else:
-
-            df.loc[
-                idx,
-                "Status"
-            ] = "Partial"
-
-        df.to_csv(
-            "database/invoices.csv",
-            index=False
-        )
-
-        st.success(
-            "Payment Recorded!"
-        )
-
-    selected_invoice = st.selectbox(
-        "Select Invoice",
-        df["Invoice No"]
-    )
-
-    new_status = st.selectbox(
-        "Select Status",
-        [
-            "Pending",
-            "Paid",
-            "Overdue"
-        ]
-    )
-
-    if st.button(
-        "Update Status"
-    ):
-
-        df.loc[
-            df["Invoice No"] == selected_invoice,
-            "Status"
-        ] = new_status
-
-        df.to_csv(
-            "database/invoices.csv",
-            index=False
-        )
-
-        st.success(
-            "Status Updated!"
-        )
-
-    # =========================
-    # Reminder Email
-    # =========================
-
-    st.subheader(
-        "Send Reminder Email"
-    )
-
-    email_invoice = st.selectbox(
-        "Choose Invoice",
-        df["Invoice No"],
-        key="email"
-    )
-
-    if st.button(
-        "Send Email Reminder"
-    ):
-
-        selected = df[
-            df["Invoice No"]
-            == email_invoice
-        ].iloc[0]
-
-        email = selected[
-            "Client Email"
-        ]
-
-        total = selected[
-            "Remaining"
-        ]
-
-        subject = urllib.parse.quote(
-            "Invoice Payment Reminder"
-        )
-
-        body = urllib.parse.quote(
-            f"""
-Hello,
-
-This is a reminder regarding your invoice.
-
-Invoice Number:
-{email_invoice}
-
-Remaining Amount:
-₹{total}
-
-Please complete payment.
-
-Thank you.
-"""
-        )
-
-        mail_link = (
-            "https://mail.google.com/mail/"
-            "?view=cm"
-            "&fs=1"
-            f"&to={email}"
-            f"&su={subject}"
-            f"&body={body}"
-        )
-
-        st.link_button(
-            "📩 Open Email App",
-            mail_link
-        )
-
-    # =========================
-    # Duplicate Invoice
-    # =========================
-
-    st.subheader(
-        "Duplicate Invoice"
-    )
-
-    duplicate_invoice = st.selectbox(
-        "Choose Invoice",
-        df["Invoice No"],
-        key="duplicate"
-    )
-
-    if st.button(
-        "Duplicate Invoice"
-    ):
-
-        copied = df[
-            df["Invoice No"]
-            == duplicate_invoice
-        ].copy()
-
-        copied["Invoice No"] = (
-            copied["Invoice No"]
-            .astype(str)
-            + "_COPY"
-        )
-
-        copied["Status"] = "Pending"
-
-        updated = pd.concat(
-            [df, copied],
-            ignore_index=True
-        )
-
-        updated.to_csv(
-            "database/invoices.csv",
-            index=False
-        )
-
-        st.success(
-            "Invoice Duplicated!"
-        )
-df = pd.read_csv(
-    "database/invoices.csv"
-)
-df["Date"] = pd.to_datetime(
-    df["Date"]
-)
-today = pd.Timestamp.today()
-
-mask = (
-    (df["Date"] < today)
-    &
-    (
-        df["Status"]
-        !=
-        "Paid"
-    )
-)
-
-df.loc[
-    mask,
-    "Status"
-] = "Overdue"
-df.to_csv(
-    "database/invoices.csv",
-    index=False
-)
+                st.rerun()
